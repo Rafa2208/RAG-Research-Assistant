@@ -47,7 +47,7 @@ The system uses the Groq API for LLM inference, runs on CPU only hardware, and r
 ![System Architecture](static/screenshots/architecture.svg)
 
 
-All pipeline components - embedding model, FAISS index, BM25 index, chunk corpus, and metadata registry are loaded into process memory at server startup and held for the lifetime of the server, eliminating cold start latency per request.
+All pipeline components (embedding model, FAISS index, BM25 index, chunk corpus, metadata registry) are held in process memory. The embedding model and reranker load lazily on first use, and the knowledge base is rebuilt in a background thread after every upload or delete.
 
 ---
 
@@ -84,26 +84,30 @@ SHA-256 hashing is applied to every file before processing for content level ded
 
 ## Dual Path Metadata Extraction
 
-### Path A - Scanned and OCR Pipeline
+### Path A - Noisy Text-Layer Pipeline
 
-- Heading extraction via `ocr_extract_headings()` using four compiled regex patterns targeting Roman numeral headings, decimal headings, and known all-caps section names
-- OCR corruption corrections: `H.` → `II.`, `n.` → `II.`, `m.` → `III.`
+Applies to PDFs classified as `SCANNED + OCR`: documents whose embedded text layer comes from an earlier OCR pass and contains noise. No OCR engine is run by this project. Image-heavy pages are rendered and read by a vision LLM instead.
+
+- Heading extraction via `ocr_extract_headings()`, which is regex-only (no LLM). It uses three numbered-heading patterns (Roman numeral and decimal), a split-heading matcher and an all-caps known-section matcher (e.g. ABSTRACT, INTRODUCTION, CONCLUSION)
+- Text-layer misread corrections: `H.` → `II.`, `n.` → `II.`, `m.` → `III.`
 - Multi line heading merge strategy for split headings
-- Table name extraction via `ocr_extract_table_names()` with five regex patterns across body text and vision extracted content
-- Image page detection via `detect_image_pages()` — pages rendered to PNG at 2x resolution and submitted to `meta-llama/llama-4-scout-17b-16e-instruct` via Groq vision API
-- Title and authors: Groq LLM first, regex fallback via `ocr_extract_title_authors()`
+- Table name extraction via `ocr_extract_table_names()` with five regex patterns, applied to both body text and vision extracted content
+- Table and figure counts from regex matches on the extracted text
+- Image page detection via detect_image_pages(); extract_image_page_content() then renders those pages to PNG at 2x resolution and submits them to meta-llama/llama-4-scout-17b-16e-instruct via Groq vision API
+- Flagged pages are rendered to PNG at 2x resolution by `extract_image_page_content()` and submitted to `meta-llama/llama-4-scout-17b-16e-instruct` via Groq vision API. The returned tables and text are stored as `source_type = "visual"` chunks
+- Title and authors: Groq LLM first (first 5 pages of text, first 4,000 characters), regex fallback via `ocr_extract_title_authors()`, then the filename if both fail
 
 ### Path B - Digital Born Pipeline
 
-- LlamaIndex `SimpleDirectoryReader` for primary text extraction
+- LlamaIndex SimpleDirectoryReader text is used for table and figure counting and for heading extraction. Chunking and title extraction always use PyMuPDF text. Image pages are not sent to the vision model in this path.
 - LlamaIndex output preferred over PyMuPDF if:
 
-$$|T_{LlamaIndex}| \geq 0.9 \times |T_{PyMuPDF}|$$
+$$|T_{LlamaIndex}| \geq \times |T_{PyMuPDF}|$$
 
 - Heading extraction via Groq LLM - first 8,000 characters submitted with pipe delimited response format
 - Same LLM first, regex fallback strategy for title and authors
 
-Both paths share `call_llm()` backed by `llama-3.1-8b-instant` on Groq with exponential backoff retry up to 5 attempts.
+Both paths share `call_llm()` backed by `llama-3.1-8b-instant` on Groq with rate-limit-aware retry on HTTP 429 (up to 5 attempts, wait parsed from the error message, fallback 15 s × attempt number).
 
 ---
 
@@ -116,13 +120,13 @@ Both paths share `call_llm()` backed by `llama-3.1-8b-instant` on Groq with expo
 | FULLY SCANNED |  Rejected |
 | HYBRID |  Rejected |
 
-Rejected files are deleted from disk, their hash evicted from `seen_hashes`, and a rejection record returned to the frontend with a red badge. This gate prevents unextractable or noisy text from propagating into the knowledge base.
+Rejected files are deleted from disk and a rejection record returned to the frontend with a red badge. This gate prevents unextractable or noisy text from propagating into the knowledge base.
 
 ---
 
 ## Section Aware Chunking
 
-`build_chunks()` segments each paper's text by heading occurrence through a linear scan, creating a `sections` dictionary mapping each heading to its body text. When no headings are available the full document is treated as a single `Full Text` section.
+`rebuild_knowlede_base()` segments each paper's text by heading occurrence through a linear scan, creating a `sections` dictionary mapping each heading to its body text. When no headings are available the full document is treated as a single `Full Text` section.
 
 Each section is chunked using **LlamaIndex SentenceSplitter**:
 chunk_size = 512 tokens
@@ -134,7 +138,7 @@ Word based fallback if LlamaIndex unavailable:
 
 $$chunk_k = W_{[\max(0,\; 450k-50)\; :\; 450(k+1)]}$$
 
-Chunks under 20 tokens are discarded. Vision extracted image page content is appended as separate `source_type = "visual"` chunks, ensuring scanned tables remain searchable.
+Chunks under 20 words are discarded. Vision extracted image page content is appended as separate `source_type = "visual"` chunks, ensuring scanned tables remain searchable.
 
 ---
 
