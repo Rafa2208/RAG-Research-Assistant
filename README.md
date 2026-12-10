@@ -1,6 +1,8 @@
-# A RAG Based Intelligent Research Assistant for Academic Document Analysis, Automated Question Answering and Literature Review Using Hybrid Retrieval
+l# Hybrid RAG Research Assistant: FAISS + BM25 + CrossEncoder + LangGraph
 
-> An agentic, open source research assistant that lets users to upload their own academic PDF corpus and interact with it through grounded question answering and structured literature review generation - running entirely on free tools with no GPU required.
+> Upload academic PDFs and get grounded answers and structured literature reviews. Hybrid retrieval (FAISS dense + BM25 sparse, fused with Reciprocal Rank Fusion), CrossEncoder reranking and a LangGraph self-critique loop. CPU only, free Groq tier.
+
+*Full title: A RAG Based Intelligent Research Assistant for Academic Document Analysis, Automated Question Answering and Literature Review Using Hybrid Retrieval*
 
 ---
 
