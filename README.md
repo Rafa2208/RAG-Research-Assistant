@@ -1,4 +1,4 @@
-l# Hybrid RAG Research Assistant: FAISS + BM25 + CrossEncoder + LangGraph
+# Hybrid RAG Research Assistant: FAISS + BM25 + CrossEncoder + LangGraph
 
 > Upload academic PDFs and get grounded answers and structured literature reviews. Hybrid retrieval (FAISS dense + BM25 sparse, fused with Reciprocal Rank Fusion), CrossEncoder reranking and a LangGraph self-critique loop. CPU only, free Groq tier.
 
